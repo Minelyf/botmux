@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { parseBotConfigsFromText, type BotConfig } from '../src/bot-registry.js';
 import { readTeamRoleStrict } from '../src/core/role-resolver.js';
-import { analyzerFor } from '../src/services/oncall-improvement/analyzer.js';
+import { analyzerFor, botCliAnalyzer } from '../src/services/oncall-improvement/analyzer.js';
 import { oncallAuthorizationDiagnostics } from '../src/services/oncall-improvement/authorization-diagnostics.js';
 import { createOncallImprovementRuntime, improvementDashboardUrl } from '../src/services/oncall-improvement/runtime.js';
 import { ImprovementStore, type ImprovementProposal } from '../src/services/oncall-improvement/store.js';
@@ -734,12 +734,38 @@ it('sends a settings notice even when an older switch card already has a deliver
   } finally { f.dispose(); }
 });
 
-it('loads a legacy analyzer from bots.json and records its run as unsupported without collecting evidence', async () => {
+it('sends the manual failure card for a restored bot-cli analyzer that fails', async () => {
+  const f = fixture((config, bot, dataDir) => config.kind === 'bot-cli'
+    ? botCliAnalyzer(config, bot, dataDir, async () => ({ ok: false, errorCode: 'matcher_exec_failed', detail: 'test failure' }))
+    : analyzerFor(config, bot, dataDir));
+  try {
+    const [saved] = parseBotConfigsFromText(JSON.stringify([{
+      larkAppId: appId, larkAppSecret: 'fixture-secret', cliId: 'codex', allowedUsers: [owner],
+      oncallSelfImprovement: { ...f.config, analyzer: { kind: 'bot-cli' } },
+    }]));
+    f.bot.cliId = saved.cliId;
+    f.bot.oncallSelfImprovement = saved.oncallSelfImprovement;
+    await claimRun(f.runtime, 'manual-bot-cli-failure');
+    await waitForRunToSettle(f.runtime);
+    const runId = f.store.read().run!.id;
+    expect(f.runtime.status(owner)).toMatchObject({
+      config: { analyzer: { kind: 'bot-cli' } },
+      run: { state: 'failed', error: 'bot_cli_failed' },
+    });
+    expect(f.startNotices).toEqual([`${owner}:${runId}`]);
+    await vi.waitFor(() => expect(f.manualFailureNotices).toEqual([
+      { recipient: owner, error: 'bot_cli_failed', runId },
+    ]));
+    expect(f.failureNotices).toEqual([]);
+  } finally { f.dispose(); }
+});
+
+it('loads a previously saved unsupported analyzer from bots.json and records its run as unsupported without collecting evidence', async () => {
   const f = fixture(analyzerFor);
   try {
     const [saved] = parseBotConfigsFromText(JSON.stringify([{
       larkAppId: appId, larkAppSecret: 'fixture-secret', cliId: 'grok', allowedUsers: [owner],
-      oncallSelfImprovement: { ...f.config, analyzer: { kind: 'bot-cli', fromBot: 'cli_legacy' } },
+      oncallSelfImprovement: { ...f.config, analyzer: { kind: 'unsupported' } },
     }]));
     f.bot.cliId = saved.cliId;
     f.bot.oncallSelfImprovement = saved.oncallSelfImprovement;

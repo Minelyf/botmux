@@ -4,6 +4,7 @@ import type { EvidenceRef, ImprovementProposal } from '../../services/oncall-imp
 
 export const ONCALL_IMPROVEMENT_PAIR_ACTION = 'oncall_improvement_pair';
 export const ONCALL_IMPROVEMENT_ACTION = 'oncall_improvement_decision';
+export const ONCALL_IMPROVEMENT_SWITCH_ACTION = 'oncall_improvement_switch_bot_cli';
 
 function markdown(text: string): string {
   return text.replace(/[&<>]/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[char]!))
@@ -133,6 +134,28 @@ export function buildOncallImprovementFailureCard(
         tag: 'button', type: 'primary', url: dashboardUrl,
         text: { tag: 'plain_text', content: linkText },
       }] }] : []),
+    ],
+  });
+}
+
+/** DM sent when the strict isolated analyzer cannot run for this bot: says
+ *  why in plain words and offers a one-click switch to the bot's own CLI. */
+export function buildOncallImprovementSwitchCard(error: string, english: boolean, dashboardUrl?: string): string {
+  const reason = isolatedFailureReasons[error]?.[english ? 1 : 0] ?? (english ? `Error: ${error}` : `错误：${error}`);
+  const body = english
+    ? `**Why:** ${reason}\n\nYou can switch to **Review with CLI**: the review runs on this bot's own CLI and settings (proxy, model, login included). Proposed changes still come to you as an approval card first.`
+    : `**原因：**${reason}\n\n可以改用 **「用 CLI 复盘」**：直接用这个 Bot 平时的 CLI 和配置（代理、模型、登录都照旧）来复盘。生成的修改建议照样先发审批卡给你确认。`;
+  return JSON.stringify({
+    config: { wide_screen_mode: true },
+    header: { template: 'orange', title: { tag: 'plain_text', content: english ? 'Oncall self-improvement did not run' : 'Oncall 自我改进没跑成' } },
+    elements: [
+      { tag: 'markdown', content: body },
+      { tag: 'action', actions: [
+        { tag: 'button', type: 'primary', text: { tag: 'plain_text', content: english ? 'Switch and run again' : '改用 CLI 复盘并重跑' },
+          value: { action: ONCALL_IMPROVEMENT_SWITCH_ACTION } },
+        ...(dashboardUrl ? [{ tag: 'button', type: 'default', url: dashboardUrl,
+          text: { tag: 'plain_text', content: english ? 'Open settings' : '打开设置' } }] : []),
+      ] },
     ],
   });
 }
